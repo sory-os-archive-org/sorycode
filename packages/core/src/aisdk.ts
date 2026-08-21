@@ -25,12 +25,12 @@ import {
   ProviderMetadata,
   TransportReason,
   ToolResultValue,
-  UnknownProviderReason,
   type ContentPart,
   type LLMRequest,
   type ToolDefinition,
   type UsageInput,
 } from "@opencode-ai/ai"
+import { classifyProviderFailure } from "@opencode-ai/ai/provider-error"
 import { Auth, Endpoint, RequestExecutor, type AnyRoute } from "@opencode-ai/ai/route"
 import { ProviderShared } from "@opencode-ai/ai/protocols/shared"
 import { Cause, Context, Effect, Layer, Option, Schema, Scope, Stream } from "effect"
@@ -792,7 +792,7 @@ function llmError(method: string, error: unknown) {
       ? new InvalidProviderOutputReason({ message: error.message })
       : APICallError.isInstance(error)
         ? apiCallErrorReason(error)
-        : new UnknownProviderReason({ message: unknownErrorMessage(error) })
+        : classifyProviderFailure({ message: unknownErrorMessage(error) })
   return new AIError({
     module: "AISDK",
     method,

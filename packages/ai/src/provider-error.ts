@@ -75,6 +75,7 @@ const RATE_LIMIT_TEXT = /rate increased too quickly|rate[-_\s]?limit|too[_\s]?ma
 const QUOTA_TEXT = /insufficient[-_\s]?quota|quota[-_\s]?exceeded/i
 const CONTENT_POLICY_TEXT = /content[-_\s]?policy|content_filter|safety/i
 const NETWORK_ERROR_TEXT = /network[-_\s]error/i
+const PROVIDER_INTERNAL_TEXT = /\btry again (?:later|in\b)|\b(?:currently|temporarily) at capacity\b/i
 
 export interface ProviderFailure {
   readonly message: string
@@ -129,6 +130,7 @@ export function classifyProviderFailure(input: ProviderFailure): AIError["reason
       rateLimit: input.rateLimit,
     })
   if (NETWORK_ERROR_TEXT.test(text)) return new ProviderInternalReason({ ...common, status: input.status })
+  if (PROVIDER_INTERNAL_TEXT.test(text)) return new ProviderInternalReason({ ...common, status: input.status })
   if (codes.some((code) => SERVER_CODES.has(code) || code.includes("exhausted") || code.includes("unavailable")))
     return new ProviderInternalReason({
       ...common,
