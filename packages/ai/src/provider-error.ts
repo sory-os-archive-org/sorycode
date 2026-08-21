@@ -75,7 +75,7 @@ const RATE_LIMIT_TEXT = /rate increased too quickly|rate[-_\s]?limit|too[_\s]?ma
 const QUOTA_TEXT = /insufficient[-_\s]?quota|quota[-_\s]?exceeded/i
 const CONTENT_POLICY_TEXT = /content[-_\s]?policy|content_filter|safety/i
 const NETWORK_ERROR_TEXT = /network[-_\s]error/i
-const PROVIDER_INTERNAL_TEXT = /\btry again (?:later|in\b)|\b(?:currently|temporarily) at capacity\b/i
+const PROVIDER_INTERNAL_TEXT = /\btry again in\b|\b(?:currently|temporarily) at capacity\b/i
 
 export interface ProviderFailure {
   readonly message: string

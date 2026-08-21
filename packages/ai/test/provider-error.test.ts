@@ -93,8 +93,15 @@ describe("provider error classification", () => {
       [
         "The model is currently at capacity due to high demand. Please try again in a few minutes.",
         "The service is temporarily at capacity.",
+        "Please try again in 15 minutes.",
       ].map((message) => classifyProviderFailure({ message })._tag),
-    ).toEqual(["ProviderInternal", "ProviderInternal"])
+    ).toEqual(["ProviderInternal", "ProviderInternal", "ProviderInternal"])
+  })
+
+  test("keeps permanent failures with generic retry advice non-retryable", () => {
+    expect(
+      classifyProviderFailure({ message: "Your account has been suspended. Please try again later." })._tag,
+    ).toBe("UnknownProvider")
   })
 
   test("classifies nested provider codes when a top-level code is also present", () => {
