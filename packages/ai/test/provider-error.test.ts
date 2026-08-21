@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { isContextOverflow } from "../src/index.js"
+import { HttpContext, HttpRequestDetails, isContextOverflow } from "../src/index.js"
 import { classifyProviderFailure } from "../src/provider-error.js"
 
 describe("provider error classification", () => {
@@ -73,6 +73,25 @@ describe("provider error classification", () => {
         (message) => classifyProviderFailure({ message })._tag,
       ),
     ).toEqual(["ProviderInternal", "ProviderInternal", "ProviderInternal"])
+  })
+
+  test("classifies transient provider text as provider internal", () => {
+    const message =
+      "The model is currently at capacity due to high demand. Please try again in a few minutes, or use a higher service tier for priority processing: https://docs.x.ai/developers/advanced-api-usage/priority-processing"
+    const http = new HttpContext({
+      request: new HttpRequestDetails({ method: "POST", url: "https://api.x.ai/v1/responses", headers: {} }),
+      body: message,
+    })
+
+    expect(
+      [
+        message,
+        "The service is temporarily at capacity.",
+        "Please try again later.",
+        "Please retry your request shortly.",
+      ].map((message) => classifyProviderFailure({ message })._tag),
+    ).toEqual(["ProviderInternal", "ProviderInternal", "ProviderInternal", "ProviderInternal"])
+    expect(classifyProviderFailure({ message: "Provider request failed", http })._tag).toBe("ProviderInternal")
   })
 
   test("classifies transient client statuses as provider internal", () => {
