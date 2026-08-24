@@ -82,6 +82,9 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
             url: Argument.string("url").pipe(Argument.withDescription("Console server URL"), Argument.optional),
           },
         }),
+        Spec.make("logout", {
+          description: "Log out of OpenCode Console",
+        }),
       ],
     }),
     Spec.make("auth", {
