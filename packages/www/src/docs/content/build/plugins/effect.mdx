@@ -847,12 +847,22 @@ interface ToolDraft {
   add<Input extends Tool.ValueSchema<any>, Output extends Tool.ValueSchema<any> | undefined>(
     tool: Tool.Info<Input, Output>,
   ): void
+  update(id: string, update: (tool: Types.Mutable<Tool.Info>) => void): void
+  remove(id: string): void
 }
 
 interface ToolDomain {
   readonly transform: Transform<ToolDraft>
+  readonly reload: () => Effect.Effect<void>
 }
 ```
+
+`update` and `remove` use the effective registry name, such as `acme_greeting` above, and do nothing for missing tools.
+Creating a tool requires `add`, not an agent-style upsert. Updates preserve the name and namespace; assign new schemas
+and options to replace them.
+
+As with agents and skills, transforms replay in registration order. Use `yield* ctx.tool.reload()` after external state
+changes. `yield* registration.dispose` removes that transform and rebuilds the tools. Scope cleanup does the same.
 
 ### VCS
 
