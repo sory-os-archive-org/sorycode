@@ -1,16 +1,17 @@
 import { describe, expect, test } from "bun:test"
 import {
   AIError,
+  HttpContext,
   LLMEvent,
   LLMRequest,
   Message,
   LanguageModel,
   SystemPart,
   ToolFailure,
-  TransportReason,
-  InvalidProviderOutputReason,
-  InvalidRequestReason,
-  RateLimitReason,
+  TransportError,
+  InvalidProviderOutputError,
+  InvalidRequestError,
+  RateLimitError,
 } from "@opencode-ai/ai"
 import * as OpenAIChat from "@opencode-ai/ai/protocols/openai-chat"
 import { TestLLM } from "@opencode-ai/ai/testing"
@@ -554,9 +555,7 @@ const setup = Effect.gen(function* () {
 
 const providerUnavailable = () =>
   new AIError({
-    module: "test",
-    method: "stream",
-    reason: new TransportReason({
+    reason: new TransportError({
       message: "Provider unavailable",
       transport: "http",
       operation: "request",
@@ -565,9 +564,7 @@ const providerUnavailable = () =>
 
 const streamDisconnected = () =>
   new AIError({
-    module: "test",
-    method: "stream",
-    reason: new TransportReason({
+    reason: new TransportError({
       message: "The socket connection was closed unexpectedly",
       transport: "http",
       operation: "read",
@@ -576,9 +573,7 @@ const streamDisconnected = () =>
 
 const continuationRejected = (recovery: "retry-full" | "rotate-and-retry-full") =>
   new AIError({
-    module: "test",
-    method: "stream",
-    reason: new TransportReason({
+    reason: new TransportError({
       message: "Continuation rejected",
       transport: "websocket",
       operation: "read",
@@ -590,11 +585,9 @@ const continuationRejected = (recovery: "retry-full" | "rotate-and-retry-full") 
 
 const incompleteStream = () =>
   new AIError({
-    module: "test",
-    method: "stream",
-    reason: new InvalidProviderOutputReason({
-      classification: "incomplete-stream",
+    reason: new InvalidProviderOutputError({
       message: "The provider response ended unexpectedly.",
+      classification: "incomplete-stream",
     }),
   })
 
@@ -603,16 +596,12 @@ const INCOMPLETE_STREAM_CONTINUATION =
 
 const invalidRequest = () =>
   new AIError({
-    module: "test",
-    method: "stream",
-    reason: new InvalidRequestReason({ message: "Invalid request" }),
+    reason: new InvalidRequestError({ message: "Invalid request" }),
   })
 
 const rateLimited = (retryAfterMs?: number) =>
   new AIError({
-    module: "test",
-    method: "stream",
-    reason: new RateLimitReason({ message: "Rate limited", retryAfterMs }),
+    reason: new RateLimitError({ message: "Rate limited", retryAfterMs }),
   })
 
 const setupOverflowRecovery = Effect.gen(function* () {
@@ -2450,14 +2439,18 @@ describe("SessionRunnerLLM", () => {
       yield* TestLLM.push(TestLLM.text("Earlier answer", "text-manual-provider-history"))
       yield* runPrompt(session, "Earlier question")
 
-      yield* TestLLM.push([LLMEvent.providerError({ message: "summary unavailable" })])
+      const event = LLMEvent.providerError({
+        message: "summary unavailable",
+        providerMetadata: { openai: { requestId: "summary-request" } },
+      })
+      yield* TestLLM.push([event])
       const compaction = yield* session.compact({ sessionID })
       yield* session.resume(sessionID)
 
       expect((yield* session.messages({ sessionID })).find((message) => message.id === compaction.id)).toMatchObject({
         type: "compaction",
         status: "failed",
-        error: { type: "provider.error", message: "summary unavailable" },
+        error: { type: "provider.error", message: "summary unavailable", body: JSON.stringify(event) },
       })
     }),
   )
@@ -2814,9 +2807,7 @@ describe("SessionRunnerLLM", () => {
       yield* TestLLM.push(
         Stream.fail(
           new AIError({
-            module: "test",
-            method: "stream",
-            reason: new InvalidRequestReason({
+            reason: new InvalidRequestError({
               message: "prompt too long",
               classification: "context-overflow",
             }),
@@ -2854,7 +2845,12 @@ describe("SessionRunnerLLM", () => {
           type: "compaction",
           status: "failed",
           reason: "auto",
-          error: { type: "provider.error", message: "summary unavailable" },
+          error: {
+            type: "provider.error",
+            message: "summary unavailable",
+            body: JSON.stringify({ type: "provider-error", message: "summary unavailable" }),
+            reason: { _tag: "UnknownProvider" },
+          },
         }),
       )
       expect(context.slice(-3)).toMatchObject([
@@ -4699,17 +4695,22 @@ describe("SessionRunnerLLM", () => {
   it.effect("projects provider errors as terminal assistant step failures", () =>
     Effect.gen(function* () {
       const session = yield* setup
-      yield* TestLLM.push([
-        LLMEvent.stepStart({ index: 0 }),
-        LLMEvent.providerError({ message: "Provider unavailable" }),
-      ])
+      const event = LLMEvent.providerError({
+        message: "Provider unavailable",
+        providerMetadata: { openai: { requestId: "failed-request" } },
+      })
+      yield* TestLLM.push([LLMEvent.stepStart({ index: 0 }), event])
 
       expect((yield* runPrompt(session, "Fail durably").pipe(Effect.flip)).message).toBe("Provider unavailable")
 
       expect(requests).toHaveLength(1)
       expect(yield* session.context(sessionID)).toMatchObject([
         { type: "user", text: "Fail durably" },
-        { type: "assistant", finish: "error", error: { type: "provider.unknown", message: "Provider unavailable" } },
+        {
+          type: "assistant",
+          finish: "error",
+          error: { type: "provider.unknown", message: "Provider unavailable", body: JSON.stringify(event) },
+        },
       ])
     }),
   )
@@ -4792,7 +4793,11 @@ describe("SessionRunnerLLM", () => {
             responseId: "response-blocked",
             refusal: { category: "safety", explanation: "Prompt blocked" },
           },
-          error: { type: "provider.content-filter" },
+          error: {
+            type: "provider.content-filter",
+            reason: { _tag: "ContentPolicy" },
+            body: expect.stringContaining('"refusal":{"category":"safety","explanation":"Prompt blocked"}'),
+          },
           cost: 0,
           tokens: { input: 8, output: 2, reasoning: 1, cache: { read: 0, write: 0 } },
           content: [{ type: "text", text: "Partial" }],
@@ -4855,7 +4860,11 @@ describe("SessionRunnerLLM", () => {
         {
           type: "assistant",
           finish: "error",
-          error: { message: "prompt too long" },
+          error: {
+            message: "prompt too long",
+            reason: { _tag: "InvalidRequest", classification: "context-overflow" },
+            body: expect.stringContaining('"classification":"context-overflow"'),
+          },
           content: [{ type: "text", text: "Partial" }],
         },
       ])
@@ -5436,12 +5445,42 @@ describe("SessionRunnerLLM", () => {
   it.effect("does not retry non-eligible provider failures", () =>
     Effect.gen(function* () {
       const session = yield* setup
-      const failure = invalidRequest()
+      const failure = new AIError({
+        reason: new InvalidRequestError({
+          message: "Invalid request",
+          parameter: "tools",
+          body: '{"error":{"message":"Unsupported tool schema","parameter":"tools"}}',
+          http: new HttpContext({
+            url: "https://provider.test/responses",
+            status: 400,
+            headers: { "x-request-id": "failed-request" },
+          }),
+          cause: new Error("upstream request rejected"),
+        }),
+      })
       yield* TestLLM.push(Stream.fail(failure))
 
       expect(yield* runPrompt(session, "Do not retry").pipe(Effect.flip)).toBe(failure)
       expect(requests).toHaveLength(1)
       expect(yield* recordedEventTypes(sessionID)).not.toContain("session.retry.scheduled.1")
+      const assistant = requireAssistant(yield* session.context(sessionID))
+      expect(assistant.error).toMatchObject({
+        type: "provider.invalid-request",
+        message: failure.message,
+        status: 400,
+        body: failure.reason.body,
+        http: {
+          url: "https://provider.test/responses",
+          status: 400,
+          headers: { "x-request-id": "failed-request" },
+        },
+        reason: { _tag: "InvalidRequest", parameter: "tools" },
+        cause: { name: "Error", message: "upstream request rejected", stack: expect.any(String) },
+      })
+      expect(yield* recordedStepSettlementEvents(sessionID, assistant.id)).toMatchObject([
+        { type: "session.step.started.1" },
+        { type: "session.step.failed.1", data: { error: assistant.error } },
+      ])
     }),
   )
 
@@ -5449,9 +5488,7 @@ describe("SessionRunnerLLM", () => {
     Effect.gen(function* () {
       const session = yield* setup
       const failure = new AIError({
-        module: "test",
-        method: "stream",
-        reason: new InvalidProviderOutputReason({ message: "Invalid JSON input for tool call echo" }),
+        reason: new InvalidProviderOutputError({ message: "Invalid JSON input for tool call echo" }),
       })
       yield* TestLLM.push(
         TestLLM.failAfter(
@@ -5663,9 +5700,7 @@ describe("SessionRunnerLLM", () => {
     Effect.gen(function* () {
       const session = yield* setup
       const failure = new AIError({
-        module: "test",
-        method: "stream",
-        reason: new InvalidProviderOutputReason({ message: "Invalid hosted tool input" }),
+        reason: new InvalidProviderOutputError({ message: "Invalid hosted tool input" }),
       })
       yield* TestLLM.push(
         TestLLM.failAfter(
@@ -5695,9 +5730,7 @@ describe("SessionRunnerLLM", () => {
     Effect.gen(function* () {
       const session = yield* setup
       const failure = new AIError({
-        module: "test",
-        method: "stream",
-        reason: new InvalidProviderOutputReason({ message: "Provider failed after malformed input" }),
+        reason: new InvalidProviderOutputError({ message: "Provider failed after malformed input" }),
       })
       yield* TestLLM.push(
         TestLLM.failAfter(
